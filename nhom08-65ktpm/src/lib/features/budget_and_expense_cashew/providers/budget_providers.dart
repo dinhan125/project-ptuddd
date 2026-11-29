@@ -62,10 +62,26 @@ class BudgetController {
   Future<void> initializeEnvelopes({
     required String tripId,
     required int targetBudget,
+    Map<String, int> plannedByEnvelope = const {},
   }) {
     return _repository.initializeEnvelopes(
       tripId: tripId,
       targetBudget: targetBudget,
+      plannedByEnvelope: plannedByEnvelope,
+    );
+  }
+
+  Future<void> syncPlannedFromItinerary({
+    required String tripId,
+    required int targetBudget,
+    required Map<String, int> plannedByEnvelope,
+    bool applySuggestedAllocations = true,
+  }) {
+    return _repository.syncPlannedFromItinerary(
+      tripId: tripId,
+      targetBudget: targetBudget,
+      plannedByEnvelope: plannedByEnvelope,
+      applySuggestedAllocations: applySuggestedAllocations,
     );
   }
 
@@ -74,6 +90,25 @@ class BudgetController {
     required TripExpense expense,
   }) {
     return _repository.addExpense(tripId: tripId, expense: expense);
+  }
+
+  Future<TripExpense> updateExpense({
+    required String tripId,
+    required TripExpense previous,
+    required TripExpense updated,
+  }) {
+    return _repository.updateExpense(
+      tripId: tripId,
+      previous: previous,
+      updated: updated,
+    );
+  }
+
+  Future<void> deleteExpense({
+    required String tripId,
+    required TripExpense expense,
+  }) {
+    return _repository.deleteExpense(tripId: tripId, expense: expense);
   }
 
   Future<void> updateEnvelopeBudget({

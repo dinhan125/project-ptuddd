@@ -26,7 +26,28 @@ class TripListScreen extends ConsumerStatefulWidget {
 class _TripListScreenState extends ConsumerState<TripListScreen> {
   int _selectedFilter = 0;
   String _searchQuery = '';
-  final _filters = const ['Tất cả', 'Đang chuẩn bị', 'Sắp tới', 'Đã kết thúc'];
+  final _filters = const ['Tất cả', 'Đang chuẩn bị', 'Đang diễn ra', 'Đã kết thúc'];
+
+  static bool _isTripOngoing(TripModel trip) {
+    if (trip.status == TripStatus.ongoing) return true;
+    if (trip.status == TripStatus.completed ||
+        trip.status == TripStatus.cancelled) {
+      return false;
+    }
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final start = DateTime(
+      trip.startDate.year,
+      trip.startDate.month,
+      trip.startDate.day,
+    );
+    final end = DateTime(
+      trip.endDate.year,
+      trip.endDate.month,
+      trip.endDate.day,
+    );
+    return !today.isBefore(start) && !today.isAfter(end);
+  }
 
   List<TripModel> _applyFilters(List<TripModel> trips) {
     final query = _searchQuery.trim().toLowerCase();
@@ -38,10 +59,9 @@ class _TripListScreenState extends ConsumerState<TripListScreen> {
       }
       switch (_selectedFilter) {
         case 1:
-          return trip.status == TripStatus.planning;
+          return trip.status == TripStatus.planning && !_isTripOngoing(trip);
         case 2:
-          return trip.status == TripStatus.ongoing ||
-              (trip.status == TripStatus.planning && trip.daysUntilStart() >= 0);
+          return _isTripOngoing(trip);
         case 3:
           return trip.status == TripStatus.completed;
         default:
@@ -341,8 +361,13 @@ class _FeaturedTripCard extends ConsumerWidget {
         ? ChecklistReminderHelper.computeReadiness(checklistItems).progress
         : trip.checklistProgress;
     final daysLeft = trip.daysUntilStart();
-    final countdownText =
-        daysLeft >= 0 ? 'Còn $daysLeft ngày' : 'Đang / đã đi';
+    final isOngoing = _TripListScreenState._isTripOngoing(trip);
+    final countdownText = isOngoing
+        ? 'Đang diễn ra'
+        : (daysLeft >= 0 ? 'Còn $daysLeft ngày' : 'Đã diễn ra');
+    final badgeTone = isOngoing
+        ? AppBadgeTone.mint
+        : (daysLeft >= 0 ? AppBadgeTone.amber : AppBadgeTone.neutral);
 
     return GestureDetector(
       onTap: onTap,
@@ -362,7 +387,7 @@ class _FeaturedTripCard extends ConsumerWidget {
                 ),
                 AppStatusBadge(
                   label: countdownText,
-                  tone: AppBadgeTone.amber,
+                  tone: badgeTone,
                   icon: Icons.timer_outlined,
                 ),
               ],

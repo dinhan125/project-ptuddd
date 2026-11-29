@@ -21,6 +21,7 @@ import '../../auth_and_group/presentation/widgets/trip_members_sheet.dart';
 import '../../auth_and_group/providers/auth_providers.dart';
 import '../../auth_and_group/providers/trip_providers.dart';
 import '../../auth_and_group/repository/auth_repository.dart';
+import '../../place_and_itinerary_planner/providers/itinerary_providers.dart';
 import '../models/budget_envelope.dart';
 import '../models/trip_expense.dart';
 import '../providers/budget_providers.dart';
@@ -123,15 +124,41 @@ class _BudgetScreenState extends ConsumerState<BudgetScreen> {
   Future<void> _createSuggestedEnvelopes(
     String tripId,
     int targetBudget,
+    Map<String, int> plannedByEnvelope,
   ) async {
     try {
       HapticFeedback.lightImpact();
       await ref
           .read(budgetControllerProvider)
-          .initializeEnvelopes(tripId: tripId, targetBudget: targetBudget);
+          .initializeEnvelopes(
+            tripId: tripId,
+            targetBudget: targetBudget,
+            plannedByEnvelope: plannedByEnvelope,
+          );
       _showMessage('Đã khởi tạo các hũ ngân sách gợi ý.');
     } catch (e) {
       _showMessage('Không thể khởi tạo hũ ngân sách: $e');
+    }
+  }
+
+  Future<void> _syncFromItinerary(
+    String tripId,
+    int targetBudget,
+    Map<String, int> plannedByEnvelope,
+  ) async {
+    try {
+      HapticFeedback.lightImpact();
+      await ref
+          .read(budgetControllerProvider)
+          .syncPlannedFromItinerary(
+            tripId: tripId,
+            targetBudget: targetBudget,
+            plannedByEnvelope: plannedByEnvelope,
+            applySuggestedAllocations: true,
+          );
+      _showMessage('Đã đồng bộ chi phí dự kiến từ lịch trình vào hũ ngân sách.');
+    } catch (e) {
+      _showMessage('Không thể đồng bộ từ lịch trình: $e');
     }
   }
 
@@ -204,6 +231,31 @@ class _BudgetScreenState extends ConsumerState<BudgetScreen> {
     );
     final envelopeAsync = ref.watch(budgetEnvelopeStreamProvider(streamParams));
     final expensesAsync = ref.watch(budgetExpenseStreamProvider(streamParams));
+    final itineraryState = ref.watch(itineraryProvider(tripId));
+    final plannedTickets = itineraryState.plans.fold<int>(
+      0,
+      (sum, plan) => sum + plan.ticketCost.round(),
+    );
+    final plannedFood = itineraryState.plans.fold<int>(
+      0,
+      (sum, plan) => sum + plan.foodCost.round(),
+    );
+    final tripPlannedTotal = trip?.totalPlannedItineraryCost ?? 0;
+    final Map<String, int> plannedByEnvelope;
+    if (plannedTickets > 0 || plannedFood > 0) {
+      plannedByEnvelope = {
+        if (plannedTickets > 0) 'tickets': plannedTickets,
+        if (plannedFood > 0) 'food': plannedFood,
+      };
+    } else if (tripPlannedTotal > 0) {
+      final fallbackTickets = tripPlannedTotal * 30 ~/ 100;
+      plannedByEnvelope = {
+        'tickets': fallbackTickets,
+        'food': tripPlannedTotal - fallbackTickets,
+      };
+    } else {
+      plannedByEnvelope = const {};
+    }
     final settledMap =
         ref.watch(budgetSettlementStreamProvider(tripId)).asData?.value ??
         const <String, bool>{};
@@ -254,6 +306,7 @@ class _BudgetScreenState extends ConsumerState<BudgetScreen> {
               settledMap: settledMap,
               targetBudget: targetBudget,
               totalCollected: totalCollected,
+              plannedByEnvelope: plannedByEnvelope,
             ),
           ),
         ),
@@ -269,6 +322,7 @@ class _BudgetScreenState extends ConsumerState<BudgetScreen> {
     required Map<String, bool> settledMap,
     required int targetBudget,
     required int totalCollected,
+    required Map<String, int> plannedByEnvelope,
   }) {
     final totalSpent = envelopes.fold<int>(
       0,
@@ -277,6 +331,10 @@ class _BudgetScreenState extends ConsumerState<BudgetScreen> {
     final totalPlanned = envelopes.fold<int>(
       0,
       (total, envelope) => total + envelope.allocatedAmount,
+    );
+    final itineraryPlannedTotal = plannedByEnvelope.values.fold<int>(
+      0,
+      (a, b) => a + b,
     );
     final settlements = _calculateSettlements(expenses, members);
 
@@ -342,6 +400,56 @@ class _BudgetScreenState extends ConsumerState<BudgetScreen> {
             ),
           ),
         ),
+        if (itineraryPlannedTotal > 0) ...[
+          AppInsetCard(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Icon(
+                      Icons.route_outlined,
+                      size: 18,
+                      color: AppColors.primary,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Dự toán từ lịch trình: ${AppFormatters.formatVnd(itineraryPlannedTotal)}',
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Vé: ${AppFormatters.formatVnd(plannedByEnvelope['tickets'] ?? 0)} • '
+                  'Ăn uống: ${AppFormatters.formatVnd(plannedByEnvelope['food'] ?? 0)}',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: AppColors.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                FilledButton.tonalIcon(
+                  key: const Key('budget_sync_itinerary_button'),
+                  onPressed: () => _syncFromItinerary(
+                    tripId,
+                    targetBudget,
+                    plannedByEnvelope,
+                  ),
+                  icon: const Icon(Icons.sync, size: 17),
+                  label: const Text('Áp dụng gợi ý từ lịch trình'),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 8),
+        ],
         if (envelopes.isEmpty)
           AppEmptyState(
             icon: Icons.account_balance_wallet_outlined,
@@ -350,7 +458,11 @@ class _BudgetScreenState extends ConsumerState<BudgetScreen> {
                 'Khởi tạo 6 hũ ngân sách chuẩn (Di chuyển, Lưu trú, Ăn uống, Vé, Mua sắm, Dự phòng) để theo dõi chi tiêu.',
             actionLabel: 'Gợi ý chia hũ ngân sách',
             actionIcon: Icons.auto_awesome,
-            onAction: () => _createSuggestedEnvelopes(tripId, targetBudget),
+            onAction: () => _createSuggestedEnvelopes(
+              tripId,
+              targetBudget,
+              plannedByEnvelope,
+            ),
           )
         else
           for (final envelope in envelopes) ...[
@@ -700,6 +812,12 @@ class _EnvelopeCard extends StatelessWidget {
             ),
             const SizedBox(height: 4),
             _EnvelopeValue(label: 'Dự kiến', amount: envelope.allocatedAmount),
+            if (envelope.plannedFromItinerary > 0)
+              _EnvelopeValue(
+                label: 'Từ lịch trình',
+                amount: envelope.plannedFromItinerary,
+                color: AppColors.primary,
+              ),
             _EnvelopeValue(label: 'Đã đóng quỹ', amount: collectedAmount),
             _EnvelopeValue(label: 'Thực chi', amount: envelope.spentAmount),
             _EnvelopeValue(

@@ -163,7 +163,12 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: AppRoutes.budgetAdd,
         name: 'budget_add',
-        builder: (context, state) => const AddExpenseOcrScreen(),
+        builder: (context, state) {
+          final extra = state.extra;
+          return AddExpenseOcrScreen(
+            initialExpense: extra is TripExpense ? extra : null,
+          );
+        },
       ),
       GoRoute(
         path: AppRoutes.budgetDetail,

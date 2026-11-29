@@ -5,11 +5,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:travel_buddy/core/theme/app_theme.dart';
 import 'package:travel_buddy/features/budget_and_expense_cashew/models/trip_expense.dart';
 import 'package:travel_buddy/features/budget_and_expense_cashew/presentation/budget_screen.dart';
+import 'package:travel_buddy/features/budget_and_expense_cashew/presentation/expense_detail_screen.dart';
 import 'package:travel_buddy/features/budget_and_expense_cashew/presentation/widgets/cashew_amount_keypad.dart';
 import 'package:travel_buddy/features/budget_and_expense_cashew/repository/budget_repository.dart';
 import 'package:travel_buddy/features/budget_and_expense_cashew/utils/cashew_calculator.dart';
 import 'package:travel_buddy/features/budget_and_expense_cashew/utils/debt_simplifier.dart';
 import 'package:travel_buddy/features/budget_and_expense_cashew/utils/receipt_amount_parser.dart';
+import 'package:travel_buddy/features/place_and_itinerary_planner/models/place_plan.dart';
+import 'package:travel_buddy/features/place_and_itinerary_planner/repository/itinerary_repository.dart';
 
 void main() {
   testWidgets('budget screen shows six envelopes and comparison chart', (
@@ -218,6 +221,209 @@ void main() {
         ReceiptAmountParser.extractAmount('Món ăn 45.000\nTiền mặt 200.000'),
         200000,
       );
+    });
+  });
+
+  group('Itinerary sync and expense update/delete', () {
+    test('syncPlannedFromItinerary updates envelopes and update/delete adjust spent', () async {
+      final repo = InMemoryBudgetRepository();
+      addTearDown(repo.dispose);
+      const tripId = 'budget-sync-trip';
+
+      await repo.syncPlannedFromItinerary(
+        tripId: tripId,
+        targetBudget: 2000000,
+        plannedByEnvelope: const {'tickets': 300000, 'food': 700000},
+      );
+
+      var envelopes = await repo
+          .watchEnvelopes(
+            tripId,
+            targetBudget: 2000000,
+            initializeDefaults: true,
+          )
+          .first;
+      final ticketsEnv = envelopes.singleWhere((e) => e.id == 'tickets');
+      final foodEnv = envelopes.singleWhere((e) => e.id == 'food');
+      expect(ticketsEnv.plannedFromItinerary, 300000);
+      expect(ticketsEnv.allocatedAmount, 300000);
+      expect(foodEnv.plannedFromItinerary, 700000);
+      expect(foodEnv.allocatedAmount, 700000);
+
+      final added = await repo.addExpense(
+        tripId: tripId,
+        expense: TripExpense(
+          id: '',
+          title: 'Bữa trưa',
+          amount: 200000,
+          envelopeId: 'food',
+          category: 'food',
+          paymentSource: 'personal_advance',
+          paidBy: 'm1',
+          paidByName: 'An',
+          splitType: 'equal',
+          splitBetween: const ['m1'],
+          splitDetails: const {'m1': 200000},
+          isOcrScanned: false,
+          spentAt: DateTime(2026),
+          createdBy: 'm1',
+          createdAt: DateTime(2026),
+        ),
+      );
+
+      await repo.updateExpense(
+        tripId: tripId,
+        previous: added,
+        updated: TripExpense(
+          id: added.id,
+          title: 'Vé tham quan',
+          amount: 150000,
+          envelopeId: 'tickets',
+          category: 'tickets',
+          paymentSource: 'personal_advance',
+          paidBy: 'm1',
+          paidByName: 'An',
+          splitType: 'equal',
+          splitBetween: const ['m1'],
+          splitDetails: const {'m1': 150000},
+          isOcrScanned: false,
+          spentAt: added.spentAt,
+          createdBy: 'm1',
+          createdAt: added.createdAt,
+        ),
+      );
+
+      envelopes = await repo
+          .watchEnvelopes(tripId, targetBudget: 2000000, initializeDefaults: true)
+          .first;
+      expect(envelopes.singleWhere((e) => e.id == 'food').spentAmount, 0);
+      expect(envelopes.singleWhere((e) => e.id == 'tickets').spentAmount, 150000);
+
+      final currentList = await repo
+          .watchExpenses(tripId, targetBudget: 2000000)
+          .first;
+      expect(currentList.single.title, 'Vé tham quan');
+
+      await repo.deleteExpense(tripId: tripId, expense: currentList.single);
+      envelopes = await repo
+          .watchEnvelopes(tripId, targetBudget: 2000000, initializeDefaults: true)
+          .first;
+      expect(envelopes.singleWhere((e) => e.id == 'tickets').spentAmount, 0);
+      expect(await repo.watchExpenses(tripId, targetBudget: 2000000).first, isEmpty);
+    });
+
+    testWidgets('BudgetScreen syncs itinerary costs and ExpenseDetailScreen deletes expense', (
+      tester,
+    ) async {
+      final itineraryRepo = InMemoryItineraryRepository();
+      await itineraryRepo.savePlan(
+        PlacePlan(
+          id: 'plan-sync-1',
+          tripId: 'demo-trip',
+          dayNumber: 1,
+          sortOrder: 0,
+          placeName: 'Thác Datanla',
+          category: PlaceCategory.attraction,
+          latitude: 11.9,
+          longitude: 108.4,
+          startTime: DateTime(2026, 1, 1, 9),
+          durationMinutes: 90,
+          ticketCost: 250000,
+          foodCost: 150000,
+        ),
+      );
+      final budgetRepo = InMemoryBudgetRepository();
+      addTearDown(budgetRepo.dispose);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            itineraryRepositoryProvider.overrideWithValue(itineraryRepo),
+            budgetRepositoryProvider.overrideWithValue(budgetRepo),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.lightTheme,
+            home: const BudgetScreen(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final syncButton = find.byKey(const Key('budget_sync_itinerary_button'));
+      await tester.scrollUntilVisible(
+        syncButton,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(syncButton);
+      await tester.pumpAndSettle();
+
+      await tester.scrollUntilVisible(
+        find.text('Từ lịch trình').first,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('Từ lịch trình'), findsWidgets);
+    });
+
+    testWidgets('ExpenseDetailScreen deletes expense cleanly', (tester) async {
+      final budgetRepo = InMemoryBudgetRepository();
+      addTearDown(budgetRepo.dispose);
+
+      final added = await budgetRepo.addExpense(
+        tripId: 'demo-trip',
+        expense: TripExpense(
+          id: '',
+          title: 'Cà phê tối',
+          amount: 100000,
+          envelopeId: 'food',
+          category: 'food',
+          paymentSource: 'personal_advance',
+          paidBy: 'demo-host-an',
+          paidByName: 'An',
+          splitType: 'equal',
+          splitBetween: const ['demo-host-an'],
+          splitDetails: const {'demo-host-an': 100000},
+          isOcrScanned: false,
+          spentAt: DateTime(2026),
+          createdBy: 'demo-host-an',
+          createdAt: DateTime(2026),
+        ),
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [budgetRepositoryProvider.overrideWithValue(budgetRepo)],
+          child: MaterialApp(
+            theme: AppTheme.lightTheme,
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: TextButton(
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => ExpenseDetailScreen(expense: added),
+                    ),
+                  ),
+                  child: const Text('Detail'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Detail'));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('expense_edit_button')), findsOneWidget);
+      expect(find.byKey(const Key('expense_delete_button')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('expense_delete_button')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('expense_confirm_delete_button')));
+      await tester.pumpAndSettle();
+
+      expect(await budgetRepo.watchExpenses('demo-trip', targetBudget: 0).first, isEmpty);
     });
   });
 }

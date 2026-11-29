@@ -17,6 +17,8 @@ void main() {
 
     expect(find.text('Chuyến đi'), findsOneWidget);
     expect(find.text('Đà Lạt 4N3Đ'), findsOneWidget);
+    expect(find.text('Đang diễn ra'), findsOneWidget);
+    expect(find.text('Sắp tới'), findsNothing);
   });
 
   testWidgets('TravelBuddyApp stays on LoginScreen when signed out', (

@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../core/services/supabase_storage_service.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/formatters.dart';
@@ -9,17 +11,103 @@ import '../../../core/widgets/app_empty_state.dart';
 import '../../../core/widgets/app_inset_card.dart';
 import '../../../core/widgets/app_section_header.dart';
 import '../../../core/widgets/full_screen_image_viewer.dart';
+import '../../auth_and_group/providers/auth_providers.dart';
 import '../../auth_and_group/providers/trip_providers.dart';
+import '../../auth_and_group/repository/auth_repository.dart';
 import '../models/trip_expense.dart';
+import '../providers/budget_providers.dart';
+import 'add_expense_ocr_screen.dart';
 
-class ExpenseDetailScreen extends ConsumerWidget {
+class ExpenseDetailScreen extends ConsumerStatefulWidget {
   const ExpenseDetailScreen({super.key, this.expense});
 
   final TripExpense? expense;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final currentExpense = expense;
+  ConsumerState<ExpenseDetailScreen> createState() =>
+      _ExpenseDetailScreenState();
+}
+
+class _ExpenseDetailScreenState extends ConsumerState<ExpenseDetailScreen> {
+  late TripExpense? _currentExpense = widget.expense;
+  bool _isDeleting = false;
+
+  void _closeScreen() {
+    if (GoRouter.maybeOf(context) != null) {
+      context.pop();
+    } else {
+      Navigator.of(context).pop();
+    }
+  }
+
+  Future<void> _editExpense(TripExpense current) async {
+    final router = GoRouter.maybeOf(context);
+    final updated = router != null
+        ? await router.push<TripExpense>('/trip/budget/add', extra: current)
+        : await Navigator.of(context).push<TripExpense>(
+            MaterialPageRoute<TripExpense>(
+              builder: (_) => AddExpenseOcrScreen(initialExpense: current),
+            ),
+          );
+    if (updated != null && mounted) {
+      setState(() => _currentExpense = updated);
+    }
+  }
+
+  Future<void> _confirmDelete(String tripId, TripExpense current) async {
+    if (_isDeleting) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        title: const Text('Xóa khoản chi này?'),
+        content: Text(
+          'Khoản "${current.title}" (${AppFormatters.formatVnd(current.amount)}) '
+          'sẽ bị xóa và hoàn lại vào hũ ${current.category}.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogCtx, false),
+            child: const Text('Hủy'),
+          ),
+          FilledButton(
+            key: const Key('expense_confirm_delete_button'),
+            style: FilledButton.styleFrom(backgroundColor: AppColors.error),
+            onPressed: () => Navigator.pop(dialogCtx, true),
+            child: const Text('Xóa'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    setState(() => _isDeleting = true);
+    try {
+      await ref
+          .read(budgetControllerProvider)
+          .deleteExpense(tripId: tripId, expense: current);
+      if (current.receiptStoragePath?.isNotEmpty == true) {
+        try {
+          await ref
+              .read(supabaseStorageServiceProvider)
+              .deleteFile(current.receiptStoragePath!);
+        } catch (_) {}
+      }
+      HapticFeedback.lightImpact();
+      if (!mounted) return;
+      _closeScreen();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Không thể xóa khoản chi: $e')),
+      );
+    } finally {
+      if (mounted) setState(() => _isDeleting = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final currentExpense = _currentExpense;
     if (currentExpense == null) {
       return Scaffold(
         appBar: AppBar(title: const Text('Chi tiết khoản chi')),
@@ -38,6 +126,16 @@ class ExpenseDetailScreen extends ConsumerWidget {
       );
     }
 
+    final tripId = ref.watch(currentTripIdProvider) ?? 'demo-trip';
+    final trip = ref.watch(currentTripProvider).asData?.value;
+    final currentUser =
+        ref.watch(authStateProvider).asData?.value ??
+        ref.read(authRepositoryProvider).currentUser;
+    final canManage =
+        trip == null ||
+        currentUser == null ||
+        trip.hostId == currentUser.uid ||
+        currentExpense.createdBy == currentUser.uid;
     final members =
         ref.watch(currentTripMembersProvider).asData?.value ?? const [];
     final memberNames = {
@@ -50,7 +148,7 @@ class ExpenseDetailScreen extends ConsumerWidget {
     return Scaffold(
       appBar: AppBar(
         leading: TextButton(
-          onPressed: () => context.pop(),
+          onPressed: _closeScreen,
           child: const Text(
             'Đóng',
             style: TextStyle(color: AppColors.onPrimaryContainer),
@@ -59,13 +157,22 @@ class ExpenseDetailScreen extends ConsumerWidget {
         leadingWidth: 68,
         title: const Text('Chi tiết khoản chi'),
         actions: [
-          TextButton(
-            onPressed: () => context.push('/trip/budget/add'),
-            child: const Text(
-              'Thêm khoản chi',
-              style: TextStyle(color: AppColors.onPrimaryContainer),
+          if (canManage) ...[
+            IconButton(
+              key: const Key('expense_edit_button'),
+              tooltip: 'Sửa khoản chi',
+              icon: const Icon(Icons.edit_outlined),
+              onPressed: _isDeleting ? null : () => _editExpense(currentExpense),
             ),
-          ),
+            IconButton(
+              key: const Key('expense_delete_button'),
+              tooltip: 'Xóa khoản chi',
+              icon: const Icon(Icons.delete_outline, color: AppColors.error),
+              onPressed: _isDeleting
+                  ? null
+                  : () => _confirmDelete(tripId, currentExpense),
+            ),
+          ],
         ],
       ),
       body: ListView(

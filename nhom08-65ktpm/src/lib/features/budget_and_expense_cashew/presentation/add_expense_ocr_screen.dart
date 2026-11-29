@@ -29,7 +29,9 @@ import '../utils/receipt_amount_parser.dart';
 import 'widgets/cashew_amount_keypad.dart';
 
 class AddExpenseOcrScreen extends ConsumerStatefulWidget {
-  const AddExpenseOcrScreen({super.key});
+  const AddExpenseOcrScreen({super.key, this.initialExpense});
+
+  final TripExpense? initialExpense;
 
   @override
   ConsumerState<AddExpenseOcrScreen> createState() =>
@@ -53,6 +55,35 @@ class _AddExpenseOcrScreenState extends ConsumerState<AddExpenseOcrScreen> {
   var _paymentSourceIndex = 1;
   var _isScanning = false;
   var _isSaving = false;
+
+  bool get _isEditing => widget.initialExpense != null;
+
+  @override
+  void initState() {
+    super.initState();
+    final old = widget.initialExpense;
+    if (old != null) {
+      _titleCtrl.text = old.title;
+      _noteCtrl.text = old.note ?? '';
+      _setFormattedAmountExpression('${old.amount}');
+      _selectedEnvelopeId = old.envelopeId;
+      _paymentSourceIndex = old.paymentSource == 'group_fund' ? 0 : 1;
+      _ocrDetectedAmount = old.ocrDetectedAmount;
+      _ocrRawText = old.ocrRawText;
+      _isCustomSplit = old.splitType == 'exact';
+      if (old.splitBetween.isNotEmpty) {
+        _selectedMemberIds.addAll(old.splitBetween);
+        _selectionCustomized = true;
+      }
+      for (final entry in old.splitDetails.entries) {
+        _customSplitControllers[entry.key] = TextEditingController(
+          text: entry.value > 0
+              ? VndThousandInputFormatter.formatDigits('${entry.value}')
+              : '',
+        );
+      }
+    }
+  }
 
   @override
   void dispose() {
@@ -228,8 +259,9 @@ class _AddExpenseOcrScreenState extends ConsumerState<AddExpenseOcrScreen> {
     }
 
     setState(() => _isSaving = true);
-    String? receiptImageUrl;
-    String? receiptStoragePath;
+    final old = widget.initialExpense;
+    String? receiptImageUrl = old?.receiptImageUrl;
+    String? receiptStoragePath = old?.receiptStoragePath;
     var uploadedReceipt = false;
     try {
       if (_receiptPath != null) {
@@ -242,7 +274,7 @@ class _AddExpenseOcrScreenState extends ConsumerState<AddExpenseOcrScreen> {
       }
 
       final expense = TripExpense(
-        id: '',
+        id: old?.id ?? '',
         title: title,
         amount: amount,
         envelopeId: envelope.id,
@@ -250,27 +282,36 @@ class _AddExpenseOcrScreenState extends ConsumerState<AddExpenseOcrScreen> {
         paymentSource: _paymentSourceIndex == 0
             ? 'group_fund'
             : 'personal_advance',
-        paidBy: memberId,
-        paidByName: memberName,
+        paidBy: old?.paidBy ?? memberId,
+        paidByName: old?.paidByName ?? memberName,
         splitType: _isCustomSplit ? 'exact' : 'equal',
         splitBetween: splitDetails.keys.toList(),
         splitDetails: splitDetails,
-        isOcrScanned: _ocrDetectedAmount != null,
-        ocrDetectedAmount: _ocrDetectedAmount,
-        ocrRawText: _ocrRawText,
+        isOcrScanned: (old?.isOcrScanned ?? false) || _ocrDetectedAmount != null,
+        ocrDetectedAmount: _ocrDetectedAmount ?? old?.ocrDetectedAmount,
+        ocrRawText: _ocrRawText ?? old?.ocrRawText,
         receiptImageUrl: receiptImageUrl,
         receiptStoragePath: receiptStoragePath,
-        spentAt: DateTime.now(),
+        spentAt: old?.spentAt ?? DateTime.now(),
         note: _noteCtrl.text.trim().isEmpty ? null : _noteCtrl.text.trim(),
-        createdBy: memberId,
-        createdAt: DateTime.now(),
+        createdBy: old?.createdBy ?? memberId,
+        createdAt: old?.createdAt ?? DateTime.now(),
       );
 
-      await ref
-          .read(budgetControllerProvider)
-          .addExpense(tripId: tripId, expense: expense);
+      final controller = ref.read(budgetControllerProvider);
+      final saved = old != null
+          ? await controller.updateExpense(
+              tripId: tripId,
+              previous: old,
+              updated: expense,
+            )
+          : await controller.addExpense(tripId: tripId, expense: expense);
       if (!mounted) return;
-      context.pop();
+      if (GoRouter.maybeOf(context) != null) {
+        context.pop(saved);
+      } else {
+        Navigator.of(context).pop(saved);
+      }
     } catch (error) {
       if (uploadedReceipt && receiptStoragePath != null) {
         try {
@@ -394,14 +435,20 @@ class _AddExpenseOcrScreenState extends ConsumerState<AddExpenseOcrScreen> {
     return Scaffold(
       appBar: AppBar(
         leading: TextButton(
-          onPressed: () => context.pop(),
+          onPressed: () {
+            if (GoRouter.maybeOf(context) != null) {
+              context.pop();
+            } else {
+              Navigator.of(context).pop();
+            }
+          },
           child: const Text(
             'Hủy',
             style: TextStyle(color: AppColors.onPrimaryContainer),
           ),
         ),
         leadingWidth: 68,
-        title: const Text('Thêm khoản chi'),
+        title: Text(_isEditing ? 'Sửa khoản chi' : 'Thêm khoản chi'),
         actions: [
           TextButton(
             key: const Key('cashew_save_button'),

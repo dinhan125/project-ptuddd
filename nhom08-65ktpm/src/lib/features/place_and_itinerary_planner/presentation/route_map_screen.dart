@@ -45,6 +45,7 @@ class RouteMapScreen extends ConsumerStatefulWidget {
 
 class _RouteMapScreenState extends ConsumerState<RouteMapScreen> {
   GoogleMapController? mapController;
+  ScaffoldMessengerState? _messenger;
   String query = '';
   late double _centerLat = widget.initialLat ?? 16.0544;
   late double _centerLon = widget.initialLng ?? 108.2022;
@@ -56,6 +57,44 @@ class _RouteMapScreenState extends ConsumerState<RouteMapScreen> {
   void initState() {
     super.initState();
     Future.microtask(_initMapAndSuggestions);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _messenger = ScaffoldMessenger.maybeOf(context);
+  }
+
+  @override
+  void dispose() {
+    _messenger?.clearSnackBars();
+    super.dispose();
+  }
+
+  void _showSnack(String message) {
+    if (!mounted) return;
+    final messenger = _messenger ?? ScaffoldMessenger.maybeOf(context);
+    messenger
+      ?..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  String _friendlyLocationError(Object error) {
+    if (error is LocationServiceDisabledException) {
+      return 'Vui lòng bật Dịch vụ vị trí (GPS) trên thiết bị.';
+    }
+    if (error is PermissionDeniedException) {
+      return 'Chưa được cấp quyền vị trí.';
+    }
+    final raw = error.toString().replaceFirst('Exception: ', '').trim();
+    final lower = raw.toLowerCase();
+    if (lower.contains('location service') || lower.contains('service is disabled')) {
+      return 'Vui lòng bật Dịch vụ vị trí (GPS) trên thiết bị.';
+    }
+    if (lower.contains('permission')) {
+      return 'Chưa được cấp quyền vị trí.';
+    }
+    return raw.isEmpty ? 'Không thể lấy vị trí hiện tại.' : raw;
   }
 
   Future<void> _initMapAndSuggestions() async {
@@ -166,10 +205,7 @@ class _RouteMapScreenState extends ConsumerState<RouteMapScreen> {
         CameraUpdate.newLatLngZoom(LatLng(pos.latitude, pos.longitude), 15),
       );
     } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
-      );
+      _showSnack(_friendlyLocationError(e));
     }
   }
 
@@ -296,7 +332,7 @@ class _RouteMapScreenState extends ConsumerState<RouteMapScreen> {
           ),
           Positioned(
             left: 10,
-            bottom: 8,
+            bottom: 30,
             child: IgnorePointer(
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
@@ -525,6 +561,7 @@ class _RouteMapScreenState extends ConsumerState<RouteMapScreen> {
     try {
       HapticFeedback.lightImpact();
       final day = ref.read(selectedDayProvider(widget.tripId));
+      _messenger?.clearSnackBars();
       await Navigator.push(
         context,
         MaterialPageRoute(
@@ -539,10 +576,7 @@ class _RouteMapScreenState extends ConsumerState<RouteMapScreen> {
         ),
       );
     } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Không thể thêm địa điểm: $e')),
-      );
+      _showSnack('Không thể thêm địa điểm: $e');
     }
   }
 
@@ -552,21 +586,16 @@ class _RouteMapScreenState extends ConsumerState<RouteMapScreen> {
           .read(itineraryProvider(widget.tripId).notifier)
           .save(plan.copyWith(approvalStatus: PlaceApprovalStatus.approved));
       HapticFeedback.lightImpact();
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Đã duyệt "${plan.placeName}" vào lịch trình.')),
-      );
+      _showSnack('Đã duyệt "${plan.placeName}" vào lịch trình.');
     } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Không thể duyệt địa điểm: $e')),
-      );
+      _showSnack('Không thể duyệt địa điểm: $e');
     }
   }
 
   Future<void> _addSuggestion(PlaceSuggestion suggestion) async {
     try {
       final day = ref.read(selectedDayProvider(widget.tripId));
+      _messenger?.clearSnackBars();
       await Navigator.push(
         context,
         MaterialPageRoute(
@@ -580,10 +609,7 @@ class _RouteMapScreenState extends ConsumerState<RouteMapScreen> {
         ),
       );
     } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Không thể thêm địa điểm: $e')),
-      );
+      _showSnack('Không thể thêm địa điểm: $e');
     }
   }
 
@@ -640,17 +666,9 @@ class _RouteMapScreenState extends ConsumerState<RouteMapScreen> {
       );
       if (image == null || !mounted) return;
       await ref.read(itineraryRepositoryProvider).checkIn(plan, image);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Check-in thành công!')),
-        );
-      }
+      _showSnack('Check-in thành công!');
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
-        );
-      }
+      _showSnack(_friendlyLocationError(e));
     }
   }
 

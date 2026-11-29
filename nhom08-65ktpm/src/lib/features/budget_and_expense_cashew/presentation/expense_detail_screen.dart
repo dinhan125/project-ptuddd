@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../models/budget_envelope.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -62,7 +63,7 @@ class _ExpenseDetailScreenState extends ConsumerState<ExpenseDetailScreen> {
         title: const Text('Xóa khoản chi này?'),
         content: Text(
           'Khoản "${current.title}" (${AppFormatters.formatVnd(current.amount)}) '
-          'sẽ bị xóa và hoàn lại vào hũ ${current.category}.',
+          'sẽ bị xóa và hoàn lại vào hũ ${BudgetEnvelope.displayNameForCategory(current.category)}.',
         ),
         actions: [
           TextButton(
@@ -243,7 +244,7 @@ class _ExpenseDetailScreenState extends ConsumerState<ExpenseDetailScreen> {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  '${AppFormatters.formatDate(spentAt)} • ${currentExpense.category}',
+                  '${AppFormatters.formatDate(spentAt)} • ${BudgetEnvelope.displayNameForCategory(currentExpense.category)}',
                   style: const TextStyle(
                     fontSize: 13,
                     color: AppColors.onSurfaceVariant,
@@ -295,7 +296,7 @@ class _ExpenseDetailScreenState extends ConsumerState<ExpenseDetailScreen> {
                 ListTile(
                   title: const Text('Hũ ngân sách'),
                   trailing: Text(
-                    currentExpense.category,
+                    BudgetEnvelope.displayNameForCategory(currentExpense.category),
                     style: const TextStyle(fontWeight: FontWeight.w600),
                   ),
                 ),

@@ -53,6 +53,7 @@ class TripShellScaffold extends StatelessWidget {
             child: NavigationBar(
               selectedIndex: navigationShell.currentIndex,
               onDestinationSelected: (index) {
+                ScaffoldMessenger.maybeOf(context)?.clearSnackBars();
                 navigationShell.goBranch(
                   index,
                   initialLocation: index == navigationShell.currentIndex,

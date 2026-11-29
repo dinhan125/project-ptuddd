@@ -606,7 +606,9 @@ class _MomoFundContentState extends ConsumerState<_MomoFundContent> {
                           AppStatusBadge(
                             label: isLinked
                                 ? 'Đã liên kết Quỹ nhóm MoMo'
-                                : 'Cần Trưởng nhóm gắn link/QR',
+                                : (isHost
+                                    ? 'Chưa gắn link / QR nhận quỹ'
+                                    : 'Cần Trưởng nhóm gắn link/QR'),
                             tone: isLinked ? AppBadgeTone.mint : AppBadgeTone.amber,
                             icon: isLinked ? Icons.verified : Icons.link_off,
                           ),

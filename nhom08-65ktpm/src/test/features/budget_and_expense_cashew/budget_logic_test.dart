@@ -417,9 +417,12 @@ void main() {
 
       expect(find.byKey(const Key('expense_edit_button')), findsOneWidget);
       expect(find.byKey(const Key('expense_delete_button')), findsOneWidget);
+      expect(find.text('Ăn uống'), findsOneWidget);
+      expect(find.text('food'), findsNothing);
 
       await tester.tap(find.byKey(const Key('expense_delete_button')));
       await tester.pumpAndSettle();
+      expect(find.textContaining('hoàn lại vào hũ Ăn uống'), findsOneWidget);
       await tester.tap(find.byKey(const Key('expense_confirm_delete_button')));
       await tester.pumpAndSettle();
 

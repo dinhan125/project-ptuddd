@@ -53,6 +53,17 @@ class BudgetEnvelope {
     'spentAmount': spentAmount,
   };
 
+  static String displayNameForCategory(String categoryOrId) {
+    final trimmed = categoryOrId.trim();
+    if (trimmed.isEmpty) return categoryOrId;
+    for (final item in defaults) {
+      if (item.id == trimmed || item.name == trimmed) {
+        return item.name;
+      }
+    }
+    return categoryOrId;
+  }
+
   static const defaults = <_EnvelopeDefault>[
     _EnvelopeDefault(
       id: 'transport',

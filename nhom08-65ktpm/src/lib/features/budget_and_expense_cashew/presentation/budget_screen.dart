@@ -543,7 +543,7 @@ class _BudgetScreenState extends ConsumerState<BudgetScreen> {
                         ),
                         subtitle: Text(
                           '${expenses[index].paidByName} trả • '
-                          '${expenses[index].category} • '
+                          '${BudgetEnvelope.displayNameForCategory(expenses[index].category)} • '
                           '${expenses[index].paymentSource == 'group_fund' ? 'Quỹ chung' : 'Ứng trước'}',
                         ),
                         trailing: Text(

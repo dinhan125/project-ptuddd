@@ -266,11 +266,23 @@ class FirebaseAuthRepository implements AuthRepository {
       }
       return await _syncUserDocument(firebaseUser);
     } on GoogleSignInException catch (e) {
-      if (e.code == GoogleSignInExceptionCode.canceled ||
-          e.code == GoogleSignInExceptionCode.interrupted) {
+      final desc = (e.description ?? '').trim();
+      final lowerDesc = desc.toLowerCase();
+      final looksLikeConfigError =
+          lowerDesc.contains('error') ||
+          lowerDesc.contains('fail') ||
+          lowerDesc.contains('developer') ||
+          lowerDesc.contains('oauth');
+      if ((e.code == GoogleSignInExceptionCode.canceled ||
+              e.code == GoogleSignInExceptionCode.interrupted) &&
+          !looksLikeConfigError) {
         return null;
       }
-      throw AuthFailure('Đăng nhập Google thất bại: ${e.description ?? e.code.name}');
+      throw AuthFailure(
+        desc.isEmpty
+            ? 'Đăng nhập Google thất bại (${e.code.name}).'
+            : 'Đăng nhập Google thất bại: $desc',
+      );
     } on FirebaseAuthException catch (e) {
       throw AuthFailure(_mapFirebaseAuthError(e));
     }

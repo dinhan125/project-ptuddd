@@ -52,6 +52,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       return;
     }
     if (user != null) {
+      ScaffoldMessenger.maybeOf(context)?.clearSnackBars();
       context.go(user.emailVerified ? '/trips' : '/verify-email');
     }
   }
@@ -67,11 +68,13 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       return;
     }
     if (user != null) {
+      ScaffoldMessenger.maybeOf(context)?.clearSnackBars();
       context.go('/trips');
     }
   }
 
   void _openForgotPassword() {
+    ScaffoldMessenger.maybeOf(context)?.clearSnackBars();
     final email = _emailController.text.trim();
     context.push(
       email.isEmpty
@@ -81,6 +84,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   }
 
   void _openRegisterPage() {
+    ScaffoldMessenger.maybeOf(context)?.clearSnackBars();
     context.push('/register');
   }
 

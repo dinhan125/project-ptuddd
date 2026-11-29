@@ -1,9 +1,12 @@
 import 'dart:typed_data';
 
+import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:travel_buddy/features/place_and_itinerary_planner/models/place_plan.dart';
+import 'package:travel_buddy/features/place_and_itinerary_planner/presentation/add_activity_screen.dart';
+import 'package:travel_buddy/features/place_and_itinerary_planner/presentation/route_map_screen.dart';
 import 'package:travel_buddy/features/place_and_itinerary_planner/providers/itinerary_providers.dart';
 import 'package:travel_buddy/features/place_and_itinerary_planner/repository/itinerary_repository.dart';
 import 'package:travel_buddy/features/place_and_itinerary_planner/repository/place_discovery_repository.dart';
@@ -229,5 +232,156 @@ void main() {
 
       expect(container.read(itineraryProvider(tripId)).plans, isEmpty);
     });
+  });
+
+  group('Transport mode, approval status, and Map UX', () {
+    test('round-trips transportMode, approvalStatus, and createdBy', () {
+      final original = makePlan(id: 'tr-1', startHour: 10).copyWith(
+        transportMode: TransportMode.walking,
+        approvalStatus: PlaceApprovalStatus.pending,
+        createdBy: 'member-1',
+      );
+
+      final restored = PlacePlan.fromMap(original.toMap(), id: original.id);
+      expect(restored.transportMode, TransportMode.walking);
+      expect(restored.approvalStatus, PlaceApprovalStatus.pending);
+      expect(restored.isApproved, isFalse);
+      expect(restored.createdBy, 'member-1');
+    });
+
+    test('estimates travel minutes using segment transport mode', () {
+      final p1 = makePlan(id: 'p1', startHour: 8).copyWith(
+        latitude: 11.9404,
+        longitude: 108.4583,
+      );
+      final p2Walk = makePlan(id: 'p2', startHour: 10).copyWith(
+        latitude: 11.9504,
+        longitude: 108.4583,
+        transportMode: TransportMode.walking,
+      );
+      final p2Car = p2Walk.copyWith(transportMode: TransportMode.car);
+
+      final km = totalRouteDistanceKm([p1, p2Walk]);
+      expect(km, closeTo(1.11, 0.1));
+      expect(
+        estimateTravelMinutes([p1, p2Walk]),
+        greaterThan(estimateTravelMinutes([p1, p2Car])),
+      );
+    });
+
+    testWidgets(
+      'AddActivityScreen resolves coordinates from name and saves VndTextField costs',
+      (tester) async {
+        final repo = InMemoryItineraryRepository();
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [itineraryRepositoryProvider.overrideWithValue(repo)],
+            child: MaterialApp(
+              home: Builder(
+                builder: (context) => Scaffold(
+                  body: Center(
+                    child: TextButton(
+                      onPressed: () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => const AddActivityScreen(
+                            tripId: 'trip-add-ux',
+                            destinationName: 'Đà Lạt',
+                          ),
+                        ),
+                      ),
+                      child: const Text('Open'),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.text('Open'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+
+        await tester.enterText(
+          find.byKey(const Key('activity_name_field')),
+          'Quảng trường Lâm Viên, Đà Lạt',
+        );
+        await tester.tap(
+          find.byKey(const Key('activity_lookup_coords_button')),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        ScaffoldMessenger.of(
+          tester.element(find.byKey(const Key('activity_name_field'))),
+        ).clearSnackBars();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        final ticketField = find.descendant(
+          of: find.byKey(const Key('activity_ticket_field')),
+          matching: find.byType(TextField),
+        );
+        await tester.scrollUntilVisible(
+          ticketField,
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.enterText(ticketField, '120000');
+        await tester.pump();
+
+        final saveButton = find.byKey(const Key('activity_save_button'));
+        await tester.scrollUntilVisible(
+          saveButton,
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.ensureVisible(saveButton);
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.tap(saveButton);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+
+        final container = ProviderScope.containerOf(
+          tester.element(find.text('Open')),
+        );
+        final plans = container.read(itineraryProvider('trip-add-ux')).plans;
+        expect(plans, hasLength(1));
+        expect(plans.single.latitude, closeTo(11.9404, 0.05));
+        expect(plans.single.ticketCost, 120000);
+        expect(plans.single.transportMode, TransportMode.motorbike);
+      },
+    );
+
+    testWidgets(
+      'RouteMapScreen renders map fallback cleanly and displays transport mode',
+      (tester) async {
+        final repo = InMemoryItineraryRepository();
+        await repo.savePlan(
+          makePlan(id: 'm1', tripId: 'trip-map-ux', startHour: 9).copyWith(
+            placeName: 'Hồ Xuân Hương',
+            latitude: 11.9410,
+            longitude: 108.4420,
+            transportMode: TransportMode.walking,
+            approvalStatus: PlaceApprovalStatus.pending,
+          ),
+        );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [itineraryRepositoryProvider.overrideWithValue(repo)],
+            child: const MaterialApp(
+              home: RouteMapScreen(
+                tripId: 'trip-map-ux',
+                destinationName: 'Đà Lạt',
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        expect(find.text('Hồ Xuân Hương'), findsOneWidget);
+        expect(find.text('Chờ duyệt'), findsOneWidget);
+        expect(find.textContaining('Đi bộ'), findsOneWidget);
+      },
+    );
   });
 }

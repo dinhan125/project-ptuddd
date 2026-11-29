@@ -1,5 +1,8 @@
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
@@ -8,15 +11,21 @@ import 'package:permission_handler/permission_handler.dart';
 
 import '../../../core/theme/app_colors.dart';
 import '../../../core/widgets/app_empty_state.dart';
+import '../../../core/widgets/app_status_badge.dart';
 import '../../../core/widgets/full_screen_image_viewer.dart';
+import '../../auth_and_group/providers/auth_providers.dart';
+import '../../auth_and_group/providers/trip_providers.dart';
+import '../../auth_and_group/repository/auth_repository.dart';
 import '../models/place_plan.dart';
 import '../models/place_suggestion.dart';
 import '../providers/itinerary_providers.dart';
 import '../repository/itinerary_repository.dart';
+import '../utils/schedule_conflict_helper.dart';
 import 'add_activity_screen.dart';
 
 class RouteMapScreen extends ConsumerStatefulWidget {
   final String tripId;
+  final int dayCount;
   final String? destinationName;
   final double? initialLat;
   final double? initialLng;
@@ -24,6 +33,7 @@ class RouteMapScreen extends ConsumerStatefulWidget {
   const RouteMapScreen({
     super.key,
     required this.tripId,
+    this.dayCount = 14,
     this.destinationName,
     this.initialLat,
     this.initialLng,
@@ -39,6 +49,7 @@ class _RouteMapScreenState extends ConsumerState<RouteMapScreen> {
   late double _centerLat = widget.initialLat ?? 16.0544;
   late double _centerLon = widget.initialLng ?? 108.2022;
   bool _mapInitFailed = false;
+  bool _hasLocationPermission = false;
   String? _mapStatusMessage;
 
   @override
@@ -49,6 +60,13 @@ class _RouteMapScreenState extends ConsumerState<RouteMapScreen> {
 
   Future<void> _initMapAndSuggestions() async {
     try {
+      try {
+        final perm = await Permission.locationWhenInUse.status;
+        if (mounted && (perm.isGranted || perm.isLimited)) {
+          setState(() => _hasLocationPermission = true);
+        }
+      } catch (_) {}
+
       final plans = ref.read(itineraryProvider(widget.tripId)).plans;
       if (plans.isNotEmpty) {
         _centerLat = plans.first.latitude;
@@ -67,11 +85,11 @@ class _RouteMapScreenState extends ConsumerState<RouteMapScreen> {
       }
 
       if (mapController != null) {
-        try {
-          await mapController!.animateCamera(
-            CameraUpdate.newLatLng(LatLng(_centerLat, _centerLon)),
-          );
-        } catch (_) {}
+        final day = ref.read(selectedDayProvider(widget.tripId));
+        final dayPlans = ref.read(itineraryProvider(widget.tripId)).forDay(day);
+        await _fitBounds(
+          dayPlans.map((p) => LatLng(p.latitude, p.longitude)).toList(),
+        );
       }
       if (!mounted) return;
       await ref.read(itineraryProvider(widget.tripId).notifier).searchSuggestions(
@@ -84,6 +102,74 @@ class _RouteMapScreenState extends ConsumerState<RouteMapScreen> {
       setState(() {
         _mapStatusMessage = 'Không thể tải dữ liệu bản đồ trực tuyến: $e';
       });
+    }
+  }
+
+  Future<void> _fitBounds(List<LatLng> points) async {
+    final controller = mapController;
+    if (controller == null) return;
+    try {
+      if (points.isEmpty) {
+        await controller.animateCamera(
+          CameraUpdate.newLatLngZoom(LatLng(_centerLat, _centerLon), 12),
+        );
+        return;
+      }
+      if (points.length == 1) {
+        await controller.animateCamera(
+          CameraUpdate.newLatLngZoom(points.first, 14),
+        );
+        return;
+      }
+      var minLat = points.first.latitude;
+      var maxLat = points.first.latitude;
+      var minLng = points.first.longitude;
+      var maxLng = points.first.longitude;
+      for (final p in points.skip(1)) {
+        minLat = math.min(minLat, p.latitude);
+        maxLat = math.max(maxLat, p.latitude);
+        minLng = math.min(minLng, p.longitude);
+        maxLng = math.max(maxLng, p.longitude);
+      }
+      if ((maxLat - minLat).abs() < 0.0005 &&
+          (maxLng - minLng).abs() < 0.0005) {
+        await controller.animateCamera(
+          CameraUpdate.newLatLngZoom(points.first, 14),
+        );
+        return;
+      }
+      await controller.animateCamera(
+        CameraUpdate.newLatLngBounds(
+          LatLngBounds(
+            southwest: LatLng(minLat, minLng),
+            northeast: LatLng(maxLat, maxLng),
+          ),
+          56,
+        ),
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _centerOnCurrentLocation() async {
+    try {
+      if (!await _requestLocationPermission()) {
+        throw Exception('Chưa được cấp quyền vị trí.');
+      }
+      if (mounted && !_hasLocationPermission) {
+        setState(() => _hasLocationPermission = true);
+      }
+      if (!await Geolocator.isLocationServiceEnabled()) {
+        throw Exception('Vui lòng bật dịch vụ vị trí.');
+      }
+      final pos = await Geolocator.getCurrentPosition();
+      await mapController?.animateCamera(
+        CameraUpdate.newLatLngZoom(LatLng(pos.latitude, pos.longitude), 15),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+      );
     }
   }
 
@@ -128,6 +214,8 @@ class _RouteMapScreenState extends ConsumerState<RouteMapScreen> {
                 target: LatLng(_centerLat, _centerLon),
                 zoom: 12,
               ),
+              myLocationEnabled: _hasLocationPermission,
+              myLocationButtonEnabled: false,
               markers: markers,
               polylines: {
                 if (points.length > 1)
@@ -138,12 +226,11 @@ class _RouteMapScreenState extends ConsumerState<RouteMapScreen> {
                     width: 5,
                   ),
               },
+              onLongPress: (pos) => _addAtCoordinates(pos),
               onMapCreated: (c) {
                 try {
                   mapController = c;
-                  c.moveCamera(
-                    CameraUpdate.newLatLng(LatLng(_centerLat, _centerLon)),
-                  );
+                  _fitBounds(points);
                 } catch (e) {
                   if (mounted) {
                     setState(() {
@@ -159,7 +246,7 @@ class _RouteMapScreenState extends ConsumerState<RouteMapScreen> {
           if (usedFallback)
             Positioned(
               left: 10,
-              right: 10,
+              right: 58,
               top: 10,
               child: Material(
                 elevation: 1,
@@ -178,6 +265,56 @@ class _RouteMapScreenState extends ConsumerState<RouteMapScreen> {
                 ),
               ),
             ),
+          Positioned(
+            right: 10,
+            top: 10,
+            child: Column(
+              children: [
+                FloatingActionButton.small(
+                  heroTag: 'map_fit_bounds',
+                  tooltip: 'Căn vừa lộ trình',
+                  backgroundColor: AppColors.surfaceContainer,
+                  foregroundColor: AppColors.primary,
+                  onPressed: () => _fitBounds(
+                    points.isNotEmpty
+                        ? points
+                        : [LatLng(_centerLat, _centerLon)],
+                  ),
+                  child: const Icon(Icons.fit_screen_outlined, size: 20),
+                ),
+                const SizedBox(height: 6),
+                FloatingActionButton.small(
+                  heroTag: 'map_my_location',
+                  tooltip: 'Vị trí của tôi',
+                  backgroundColor: AppColors.surfaceContainer,
+                  foregroundColor: AppColors.primary,
+                  onPressed: _centerOnCurrentLocation,
+                  child: const Icon(Icons.my_location, size: 20),
+                ),
+              ],
+            ),
+          ),
+          Positioned(
+            left: 10,
+            bottom: 8,
+            child: IgnorePointer(
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(
+                  color: AppColors.surfaceContainer.withValues(alpha: 0.9),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: const Text(
+                  'Nhấn giữ trên bản đồ để ghim địa điểm mới',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w500,
+                    color: AppColors.onSurface,
+                  ),
+                ),
+              ),
+            ),
+          ),
         ],
       );
     } catch (e) {
@@ -198,6 +335,11 @@ class _RouteMapScreenState extends ConsumerState<RouteMapScreen> {
     final state = ref.watch(itineraryProvider(widget.tripId));
     final plans = state.forDay(day);
     final filter = ref.watch(suggestionFilterProvider);
+    final trip = ref.watch(currentTripProvider).asData?.value;
+    final currentUser =
+        ref.watch(authStateProvider).asData?.value ??
+        ref.read(authRepositoryProvider).currentUser;
+    final isHost = trip != null && currentUser != null && trip.hostId == currentUser.uid;
     final suggestions = state.suggestions
         .where((s) => filter == null || s.category == filter)
         .toList();
@@ -206,7 +348,10 @@ class _RouteMapScreenState extends ConsumerState<RouteMapScreen> {
         (p) => Marker(
           markerId: MarkerId(p.id),
           position: LatLng(p.latitude, p.longitude),
-          infoWindow: InfoWindow(title: p.placeName),
+          infoWindow: InfoWindow(
+            title: p.placeName,
+            snippet: '${p.transportMode.label} • ${p.approvalStatus.label}',
+          ),
         ),
       ),
       ...suggestions.map(
@@ -219,7 +364,8 @@ class _RouteMapScreenState extends ConsumerState<RouteMapScreen> {
       ),
     };
     final points = plans.map((p) => LatLng(p.latitude, p.longitude)).toList();
-    final km = _distance(plans);
+    final km = totalRouteDistanceKm(plans);
+    final travelMin = estimateTravelMinutes(plans);
 
     return Scaffold(
       appBar: AppBar(title: const Text('Bản đồ & check-in')),
@@ -282,7 +428,7 @@ class _RouteMapScreenState extends ConsumerState<RouteMapScreen> {
           Padding(
             padding: const EdgeInsets.all(8),
             child: Text(
-              'Lộ trình ngày $day: ${km.toStringAsFixed(1)} km • khoảng ${(km * 3).ceil()} phút di chuyển',
+              'Lộ trình ngày $day: ${km.toStringAsFixed(1)} km • khoảng $travelMin phút di chuyển',
               style: const TextStyle(fontWeight: FontWeight.w600),
             ),
           ),
@@ -296,18 +442,10 @@ class _RouteMapScreenState extends ConsumerState<RouteMapScreen> {
                       icon: Icons.explore_outlined,
                       title: 'Không có địa điểm gợi ý phù hợp',
                       subtitle:
-                          'Thử từ khóa khác hoặc thêm địa điểm thủ công vào lịch trình.',
+                          'Thử từ khóa khác, nhấn giữ trên bản đồ hoặc thêm thủ công.',
                       actionLabel: 'Thêm thủ công',
-                      onAction: () => Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => AddActivityScreen(
-                            tripId: widget.tripId,
-                            defaultLat: _centerLat,
-                            defaultLon: _centerLon,
-                            destinationName: widget.destinationName,
-                          ),
-                        ),
+                      onAction: () => _addAtCoordinates(
+                        LatLng(_centerLat, _centerLon),
                       ),
                     ),
                   ),
@@ -326,12 +464,29 @@ class _RouteMapScreenState extends ConsumerState<RouteMapScreen> {
                   ),
                 for (final plan in plans)
                   ListTile(
-                    title: Text(plan.placeName),
-                    subtitle: Text(
-                      plan.isCheckedIn ? 'Đã check-in' : 'Chưa check-in',
+                    title: Row(
+                      children: [
+                        Expanded(child: Text(plan.placeName)),
+                        if (!plan.isApproved)
+                          const AppStatusBadge(
+                            label: 'Chờ duyệt',
+                            tone: AppBadgeTone.amber,
+                          ),
+                      ],
                     ),
-                    trailing: plan.isCheckedIn
-                        ? TextButton.icon(
+                    subtitle: Text(
+                      '${plan.transportMode.label} • ${plan.isCheckedIn ? 'Đã check-in' : 'Chưa check-in'}',
+                    ),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (isHost && !plan.isApproved)
+                          TextButton(
+                            onPressed: () => _approvePlan(plan),
+                            child: const Text('Duyệt'),
+                          ),
+                        if (plan.isCheckedIn)
+                          TextButton.icon(
                             onPressed: plan.checkInPhotoUrl != null &&
                                     plan.checkInPhotoUrl!.isNotEmpty
                                 ? () => _showCheckInPhoto(plan)
@@ -344,10 +499,13 @@ class _RouteMapScreenState extends ConsumerState<RouteMapScreen> {
                                   : 'Đã check-in',
                             ),
                           )
-                        : FilledButton(
+                        else
+                          FilledButton(
                             onPressed: () => _checkIn(plan),
                             child: const Text('Check-in'),
                           ),
+                      ],
+                    ),
                   ),
               ],
             ),
@@ -363,14 +521,19 @@ class _RouteMapScreenState extends ConsumerState<RouteMapScreen> {
     PlaceCategory.hotel => BitmapDescriptor.hueGreen,
   };
 
-  Future<void> _addSuggestion(PlaceSuggestion suggestion) async {
+  Future<void> _addAtCoordinates(LatLng pos) async {
     try {
+      HapticFeedback.lightImpact();
+      final day = ref.read(selectedDayProvider(widget.tripId));
       await Navigator.push(
         context,
         MaterialPageRoute(
           builder: (_) => AddActivityScreen(
             tripId: widget.tripId,
-            suggestion: suggestion,
+            dayCount: widget.dayCount,
+            initialDay: day,
+            defaultLat: pos.latitude,
+            defaultLon: pos.longitude,
             destinationName: widget.destinationName,
           ),
         ),
@@ -383,19 +546,45 @@ class _RouteMapScreenState extends ConsumerState<RouteMapScreen> {
     }
   }
 
-  double _distance(List<PlacePlan> plans) {
-    var total = 0.0;
-    for (var i = 1; i < plans.length; i++) {
-      total +=
-          Geolocator.distanceBetween(
-            plans[i - 1].latitude,
-            plans[i - 1].longitude,
-            plans[i].latitude,
-            plans[i].longitude,
-          ) /
-          1000;
+  Future<void> _approvePlan(PlacePlan plan) async {
+    try {
+      await ref
+          .read(itineraryProvider(widget.tripId).notifier)
+          .save(plan.copyWith(approvalStatus: PlaceApprovalStatus.approved));
+      HapticFeedback.lightImpact();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Đã duyệt "${plan.placeName}" vào lịch trình.')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Không thể duyệt địa điểm: $e')),
+      );
     }
-    return total;
+  }
+
+  Future<void> _addSuggestion(PlaceSuggestion suggestion) async {
+    try {
+      final day = ref.read(selectedDayProvider(widget.tripId));
+      await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => AddActivityScreen(
+            tripId: widget.tripId,
+            suggestion: suggestion,
+            dayCount: widget.dayCount,
+            initialDay: day,
+            destinationName: widget.destinationName,
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Không thể thêm địa điểm: $e')),
+      );
+    }
   }
 
   Future<bool> _requestLocationPermission() async {

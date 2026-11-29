@@ -2,6 +2,34 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 
 enum PlaceCategory { attraction, food, hotel }
 
+enum TransportMode { walking, motorbike, car, bus }
+
+enum PlaceApprovalStatus { pending, approved }
+
+extension TransportModeX on TransportMode {
+  String get label => switch (this) {
+    TransportMode.walking => 'Đi bộ',
+    TransportMode.motorbike => 'Xe máy',
+    TransportMode.car => 'Ô tô / Taxi',
+    TransportMode.bus => 'Xe buýt / Khách',
+  };
+
+  /// Average minutes needed per kilometer in urban/tourist areas.
+  double get minutesPerKm => switch (this) {
+    TransportMode.walking => 12.0,
+    TransportMode.motorbike => 2.2,
+    TransportMode.car => 2.0,
+    TransportMode.bus => 2.8,
+  };
+}
+
+extension PlaceApprovalStatusX on PlaceApprovalStatus {
+  String get label => switch (this) {
+    PlaceApprovalStatus.pending => 'Chờ duyệt',
+    PlaceApprovalStatus.approved => 'Đã duyệt',
+  };
+}
+
 class PlacePlan {
   final String id;
   final String tripId;
@@ -16,6 +44,9 @@ class PlacePlan {
   final int durationMinutes;
   final double ticketCost;
   final double foodCost;
+  final TransportMode transportMode;
+  final PlaceApprovalStatus approvalStatus;
+  final String createdBy;
   final bool isCheckedIn;
   final DateTime? checkedInAt;
   final String? checkInPhotoUrl;
@@ -34,6 +65,9 @@ class PlacePlan {
     this.durationMinutes = 60,
     this.ticketCost = 0,
     this.foodCost = 0,
+    this.transportMode = TransportMode.motorbike,
+    this.approvalStatus = PlaceApprovalStatus.approved,
+    this.createdBy = '',
     this.isCheckedIn = false,
     this.checkedInAt,
     this.checkInPhotoUrl,
@@ -41,6 +75,7 @@ class PlacePlan {
 
   DateTime get endTime => startTime.add(Duration(minutes: durationMinutes));
   double get totalEstimatedCost => ticketCost + foodCost;
+  bool get isApproved => approvalStatus == PlaceApprovalStatus.approved;
 
   static DateTime _date(dynamic value) {
     if (value is Timestamp) return value.toDate();
@@ -56,6 +91,14 @@ class PlacePlan {
       (item) => item.name == (map['category'] as String? ?? 'attraction'),
       orElse: () => PlaceCategory.attraction,
     );
+    final transportMode = TransportMode.values.firstWhere(
+      (item) => item.name == (map['transportMode'] as String? ?? 'motorbike'),
+      orElse: () => TransportMode.motorbike,
+    );
+    final approvalStatus = PlaceApprovalStatus.values.firstWhere(
+      (item) => item.name == (map['approvalStatus'] as String? ?? 'approved'),
+      orElse: () => PlaceApprovalStatus.approved,
+    );
     return PlacePlan(
       id: id ?? map['id'] as String? ?? '',
       tripId: map['tripId'] as String? ?? '',
@@ -70,6 +113,9 @@ class PlacePlan {
       durationMinutes: (map['durationMinutes'] as num?)?.toInt() ?? 60,
       ticketCost: (map['ticketCost'] as num?)?.toDouble() ?? 0,
       foodCost: (map['foodCost'] as num?)?.toDouble() ?? 0,
+      transportMode: transportMode,
+      approvalStatus: approvalStatus,
+      createdBy: map['createdBy'] as String? ?? '',
       isCheckedIn: map['isCheckedIn'] as bool? ?? false,
       checkedInAt: _optionalDate(map['checkedInAt']),
       checkInPhotoUrl: map['checkInPhotoUrl'] as String?,
@@ -90,6 +136,9 @@ class PlacePlan {
     'durationMinutes': durationMinutes,
     'ticketCost': ticketCost,
     'foodCost': foodCost,
+    'transportMode': transportMode.name,
+    'approvalStatus': approvalStatus.name,
+    'createdBy': createdBy,
     'isCheckedIn': isCheckedIn,
     'checkedInAt': checkedInAt == null
         ? null
@@ -109,6 +158,9 @@ class PlacePlan {
     int? durationMinutes,
     double? ticketCost,
     double? foodCost,
+    TransportMode? transportMode,
+    PlaceApprovalStatus? approvalStatus,
+    String? createdBy,
     bool? isCheckedIn,
     DateTime? checkedInAt,
     String? checkInPhotoUrl,
@@ -126,6 +178,9 @@ class PlacePlan {
     durationMinutes: durationMinutes ?? this.durationMinutes,
     ticketCost: ticketCost ?? this.ticketCost,
     foodCost: foodCost ?? this.foodCost,
+    transportMode: transportMode ?? this.transportMode,
+    approvalStatus: approvalStatus ?? this.approvalStatus,
+    createdBy: createdBy ?? this.createdBy,
     isCheckedIn: isCheckedIn ?? this.isCheckedIn,
     checkedInAt: checkedInAt ?? this.checkedInAt,
     checkInPhotoUrl: checkInPhotoUrl ?? this.checkInPhotoUrl,

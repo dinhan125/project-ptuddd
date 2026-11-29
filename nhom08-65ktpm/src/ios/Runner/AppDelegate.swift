@@ -1,5 +1,8 @@
 import Flutter
 import UIKit
+#if canImport(GoogleMaps)
+import GoogleMaps
+#endif
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
@@ -7,6 +10,13 @@ import UIKit
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
+    #if canImport(GoogleMaps)
+    if let apiKey = Bundle.main.object(forInfoDictionaryKey: "GMSApiKey") as? String,
+       !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+       !apiKey.contains("MAPS_API_KEY") {
+      GMSServices.provideAPIKey(apiKey)
+    }
+    #endif
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 

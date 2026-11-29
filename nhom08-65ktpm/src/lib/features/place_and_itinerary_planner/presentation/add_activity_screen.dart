@@ -3,6 +3,11 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/theme/app_colors.dart';
+import '../../../core/utils/formatters.dart';
+import '../../../core/widgets/vnd_text_field.dart';
+import '../../auth_and_group/providers/auth_providers.dart';
+import '../../auth_and_group/providers/trip_providers.dart';
+import '../../auth_and_group/repository/auth_repository.dart';
 import '../models/place_plan.dart';
 import '../models/place_suggestion.dart';
 import '../providers/itinerary_providers.dart';
@@ -13,6 +18,7 @@ class AddActivityScreen extends ConsumerStatefulWidget {
   final PlacePlan? initialPlan;
   final PlaceSuggestion? suggestion;
   final int dayCount;
+  final int initialDay;
   final double? defaultLat;
   final double? defaultLon;
   final String? destinationName;
@@ -23,6 +29,7 @@ class AddActivityScreen extends ConsumerStatefulWidget {
     this.initialPlan,
     this.suggestion,
     this.dayCount = 14,
+    this.initialDay = 1,
     this.defaultLat,
     this.defaultLon,
     this.destinationName,
@@ -52,22 +59,33 @@ class _AddActivityScreenState extends ConsumerState<AddActivityScreen> {
         '${widget.initialPlan?.durationMinutes ?? widget.suggestion?.defaultDurationMinutes ?? 60}',
   );
   late final TextEditingController ticket = TextEditingController(
-    text:
-        '${widget.initialPlan?.ticketCost ?? widget.suggestion?.estimatedTicketCost ?? 0}',
+    text: _formatInitialVnd(
+      widget.initialPlan?.ticketCost ?? widget.suggestion?.estimatedTicketCost ?? 0,
+    ),
   );
   late final TextEditingController food = TextEditingController(
-    text:
-        '${widget.initialPlan?.foodCost ?? widget.suggestion?.estimatedFoodCost ?? 0}',
+    text: _formatInitialVnd(
+      widget.initialPlan?.foodCost ?? widget.suggestion?.estimatedFoodCost ?? 0,
+    ),
   );
   late TimeOfDay time = TimeOfDay.fromDateTime(
     widget.initialPlan?.startTime ?? DateTime.now(),
   );
-  late int day = widget.initialPlan?.dayNumber ?? 1;
+  late int day = widget.initialPlan?.dayNumber ?? widget.initialDay.clamp(1, 30);
   late PlaceCategory category =
       widget.initialPlan?.category ??
       widget.suggestion?.category ??
       PlaceCategory.attraction;
+  late TransportMode transportMode =
+      widget.initialPlan?.transportMode ?? TransportMode.motorbike;
   bool _isSaving = false;
+  bool _isResolvingCoords = false;
+
+  static String _formatInitialVnd(double value) {
+    final rounded = value.round();
+    if (rounded <= 0) return '';
+    return VndThousandInputFormatter.formatDigits(rounded.toString());
+  }
 
   @override
   void initState() {
@@ -90,6 +108,47 @@ class _AddActivityScreenState extends ConsumerState<AddActivityScreen> {
         lon.text = coords.lon.toStringAsFixed(4);
       }
     } catch (_) {}
+  }
+
+  Future<void> _lookupCoordinates() async {
+    if (_isResolvingCoords) return;
+    final parts = [
+      name.text.trim(),
+      address.text.trim(),
+      if (widget.destinationName != null) widget.destinationName!.trim(),
+    ].where((s) => s.isNotEmpty).toList();
+    if (parts.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Vui lòng nhập tên hoặc địa chỉ trước.')),
+      );
+      return;
+    }
+
+    setState(() => _isResolvingCoords = true);
+    try {
+      final repo = ref.read(placeDiscoveryRepositoryProvider);
+      var coords = await repo.resolveDestinationCoordinates(parts.join(', '));
+      coords ??= await repo.resolveDestinationCoordinates(parts.first);
+      if (!mounted) return;
+      if (coords != null) {
+        setState(() {
+          lat.text = coords!.lat.toStringAsFixed(5);
+          lon.text = coords.lon.toStringAsFixed(5);
+        });
+        HapticFeedback.lightImpact();
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Đã tự động cập nhật tọa độ địa điểm.')),
+        );
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Chưa tìm thấy tọa độ chính xác, vui lòng thử địa chỉ rõ hơn.'),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isResolvingCoords = false);
+    }
   }
 
   @override
@@ -115,6 +174,17 @@ class _AddActivityScreenState extends ConsumerState<AddActivityScreen> {
     setState(() => _isSaving = true);
     try {
       final old = widget.initialPlan;
+      final trip = ref.read(currentTripProvider).asData?.value;
+      final currentUser =
+          ref.read(authStateProvider).asData?.value ??
+          ref.read(authRepositoryProvider).currentUser;
+      final isHost =
+          trip == null || currentUser == null || trip.hostId == currentUser.uid;
+      final approvalStatus = old != null
+          ? old.approvalStatus
+          : (isHost
+                ? PlaceApprovalStatus.approved
+                : PlaceApprovalStatus.pending);
       final plan = PlacePlan(
         id:
             old?.id ??
@@ -131,8 +201,13 @@ class _AddActivityScreenState extends ConsumerState<AddActivityScreen> {
         address: address.text.trim(),
         startTime: start,
         durationMinutes: int.tryParse(duration.text) ?? 60,
-        ticketCost: double.tryParse(ticket.text) ?? 0,
-        foodCost: double.tryParse(food.text) ?? 0,
+        ticketCost: AppFormatters.parseVnd(ticket.text).toDouble(),
+        foodCost: AppFormatters.parseVnd(food.text).toDouble(),
+        transportMode: transportMode,
+        approvalStatus: approvalStatus,
+        createdBy: old?.createdBy.isNotEmpty == true
+            ? old!.createdBy
+            : (currentUser?.uid ?? ''),
       );
       await ref.read(itineraryProvider(widget.tripId).notifier).save(plan);
       HapticFeedback.lightImpact();
@@ -179,6 +254,26 @@ class _AddActivityScreenState extends ConsumerState<AddActivityScreen> {
             controller: address,
             decoration: const InputDecoration(labelText: 'Địa chỉ'),
           ),
+          const SizedBox(height: 8),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              key: const Key('activity_lookup_coords_button'),
+              onPressed: _isResolvingCoords ? null : _lookupCoordinates,
+              icon: _isResolvingCoords
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.my_location_outlined, size: 18),
+              label: Text(
+                _isResolvingCoords
+                    ? 'Đang tìm tọa độ...'
+                    : 'Tìm tọa độ tự động từ tên / địa chỉ',
+              ),
+            ),
+          ),
           DropdownButtonFormField<PlaceCategory>(
             initialValue: category,
             decoration: const InputDecoration(labelText: 'Phân loại'),
@@ -191,12 +286,30 @@ class _AddActivityScreenState extends ConsumerState<AddActivityScreen> {
               if (v != null) setState(() => category = v);
             },
           ),
+          DropdownButtonFormField<TransportMode>(
+            key: const Key('activity_transport_dropdown'),
+            initialValue: transportMode,
+            decoration: const InputDecoration(
+              labelText: 'Phương tiện di chuyển tới đây',
+            ),
+            items: TransportMode.values
+                .map(
+                  (m) => DropdownMenuItem(value: m, child: Text(m.label)),
+                )
+                .toList(),
+            onChanged: (v) {
+              if (v != null) setState(() => transportMode = v);
+            },
+          ),
           Row(
             children: [
               Expanded(
                 child: TextField(
                   controller: lat,
-                  keyboardType: TextInputType.number,
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                    signed: true,
+                  ),
                   decoration: const InputDecoration(labelText: 'Vĩ độ'),
                 ),
               ),
@@ -204,7 +317,10 @@ class _AddActivityScreenState extends ConsumerState<AddActivityScreen> {
               Expanded(
                 child: TextField(
                   controller: lon,
-                  keyboardType: TextInputType.number,
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                    signed: true,
+                  ),
                   decoration: const InputDecoration(labelText: 'Kinh độ'),
                 ),
               ),
@@ -245,18 +361,21 @@ class _AddActivityScreenState extends ConsumerState<AddActivityScreen> {
           Text(
             'Kết thúc dự kiến: ${formatTime(start.add(Duration(minutes: int.tryParse(duration.text) ?? 60)))}',
           ),
-          TextField(
+          const SizedBox(height: 12),
+          VndTextField(
+            key: const Key('activity_ticket_field'),
             controller: ticket,
-            keyboardType: TextInputType.number,
-            decoration: const InputDecoration(labelText: 'Chi phí vé (VNĐ)'),
+            labelText: 'Chi phí vé dự kiến',
+            border: const UnderlineInputBorder(),
           ),
-          TextField(
+          const SizedBox(height: 10),
+          VndTextField(
+            key: const Key('activity_food_field'),
             controller: food,
-            keyboardType: TextInputType.number,
-            decoration: const InputDecoration(
-              labelText: 'Ăn uống/phát sinh (VNĐ)',
-            ),
+            labelText: 'Ăn uống / phát sinh dự kiến',
+            border: const UnderlineInputBorder(),
           ),
+          const SizedBox(height: 8),
           if (conflict)
             const Card(
               key: Key('activity_conflict_warning'),

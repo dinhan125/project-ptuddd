@@ -5,8 +5,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/widgets/app_empty_state.dart';
 import '../../../core/widgets/app_skeleton_loader.dart';
+import '../../../core/widgets/app_status_badge.dart';
 import '../../../core/widgets/trip_detail_app_bar.dart';
 import '../../auth_and_group/presentation/widgets/trip_members_sheet.dart';
+import '../../auth_and_group/providers/auth_providers.dart';
+import '../../auth_and_group/providers/trip_providers.dart';
+import '../../auth_and_group/repository/auth_repository.dart';
 import '../models/place_plan.dart';
 import '../providers/itinerary_providers.dart';
 import '../utils/schedule_conflict_helper.dart';
@@ -39,7 +43,11 @@ class ItineraryScreen extends ConsumerWidget {
     return 'Ngày $day · $dd/$mm';
   }
 
-  Future<void> _openAddActivity(BuildContext context, {PlacePlan? plan}) async {
+  Future<void> _openAddActivity(
+    BuildContext context, {
+    PlacePlan? plan,
+    int initialDay = 1,
+  }) async {
     try {
       await Navigator.push(
         context,
@@ -48,6 +56,7 @@ class ItineraryScreen extends ConsumerWidget {
             tripId: tripId,
             initialPlan: plan,
             dayCount: dayCount,
+            initialDay: initialDay,
             defaultLat: destinationLat,
             defaultLon: destinationLng,
             destinationName: destinationName,
@@ -69,6 +78,7 @@ class ItineraryScreen extends ConsumerWidget {
         MaterialPageRoute(
           builder: (_) => RouteMapScreen(
             tripId: tripId,
+            dayCount: dayCount,
             destinationName: destinationName,
             initialLat: destinationLat,
             initialLng: destinationLng,
@@ -90,6 +100,12 @@ class ItineraryScreen extends ConsumerWidget {
     final plans = itinerary.forDay(selectedDay);
     final conflicts = itinerary.conflicts(selectedDay);
     final notifier = ref.read(itineraryProvider(tripId).notifier);
+    final trip = ref.watch(currentTripProvider).asData?.value;
+    final currentUser =
+        ref.watch(authStateProvider).asData?.value ??
+        ref.read(authRepositoryProvider).currentUser;
+    final isHost =
+        trip != null && currentUser != null && trip.hostId == currentUser.uid;
     final primaryColor = Theme.of(context).colorScheme.primary;
     final onPrimaryColor = Theme.of(context).colorScheme.onPrimary;
 
@@ -182,7 +198,10 @@ class ItineraryScreen extends ConsumerWidget {
                           subtitle:
                               'Thêm điểm tham quan, ăn uống hoặc mở bản đồ để khám phá quanh ${destinationName ?? 'điểm đến'}.',
                           actionLabel: 'Thêm địa điểm',
-                          onAction: () => _openAddActivity(context),
+                          onAction: () => _openAddActivity(
+                            context,
+                            initialDay: selectedDay,
+                          ),
                         ),
                       ],
                     )
@@ -205,15 +224,35 @@ class ItineraryScreen extends ConsumerWidget {
                               foregroundColor: AppColors.onPrimaryContainer,
                               child: Text('${index + 1}'),
                             ),
-                            title: Text(plan.placeName),
+                            title: Row(
+                              children: [
+                                Expanded(child: Text(plan.placeName)),
+                                if (!plan.isApproved)
+                                  const AppStatusBadge(
+                                    label: 'Chờ duyệt',
+                                    tone: AppBadgeTone.amber,
+                                  ),
+                              ],
+                            ),
                             subtitle: Text(
-                              '${formatTime(plan.startTime)} – ${formatTime(plan.endTime)} • ${_category(plan.category)}\n${plan.address}',
+                              '${formatTime(plan.startTime)} – ${formatTime(plan.endTime)} • ${_category(plan.category)} • ${plan.transportMode.label}\n${plan.address}',
                             ),
                             isThreeLine: true,
                             trailing: PopupMenuButton<String>(
                               onSelected: (value) async {
-                                if (value == 'edit') {
-                                  await _openAddActivity(context, plan: plan);
+                                if (value == 'approve') {
+                                  await notifier.save(
+                                    plan.copyWith(
+                                      approvalStatus:
+                                          PlaceApprovalStatus.approved,
+                                    ),
+                                  );
+                                } else if (value == 'edit') {
+                                  await _openAddActivity(
+                                    context,
+                                    plan: plan,
+                                    initialDay: selectedDay,
+                                  );
                                 } else if (value == 'delete') {
                                   try {
                                     await notifier.delete(plan);
@@ -225,9 +264,17 @@ class ItineraryScreen extends ConsumerWidget {
                                   }
                                 }
                               },
-                              itemBuilder: (_) => const [
-                                PopupMenuItem(value: 'edit', child: Text('Sửa')),
-                                PopupMenuItem(
+                              itemBuilder: (_) => [
+                                if (isHost && !plan.isApproved)
+                                  const PopupMenuItem(
+                                    value: 'approve',
+                                    child: Text('Duyệt điểm này'),
+                                  ),
+                                const PopupMenuItem(
+                                  value: 'edit',
+                                  child: Text('Sửa'),
+                                ),
+                                const PopupMenuItem(
                                   value: 'delete',
                                   child: Text('Xóa'),
                                 ),
@@ -248,7 +295,7 @@ class ItineraryScreen extends ConsumerWidget {
         foregroundColor: onPrimaryColor,
         onPressed: () {
           HapticFeedback.lightImpact();
-          _openAddActivity(context);
+          _openAddActivity(context, initialDay: selectedDay);
         },
         icon: const Icon(Icons.add),
         label: const Text('Thêm địa điểm'),
